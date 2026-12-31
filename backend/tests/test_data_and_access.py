@@ -80,3 +80,8 @@ def test_data_needs_a_login(app):
 def test_old_public_admin_password_no_longer_works(app):
     reply = app.post("/api/auth/login", data={"username": "admin", "password": "admin123"})
     assert reply.status_code == 401
+
+
+def test_new_customer_with_a_date_of_birth(staff):
+    reply = staff.post("/customers/", {"first_name": "Test", "last_name": "Person", "date_of_birth": "1990-05-01"})
+    assert reply.status_code == 201 and reply.json()["date_of_birth"] == "1990-05-01"

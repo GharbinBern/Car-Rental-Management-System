@@ -210,7 +210,7 @@ def create_customer(customer: CustomerCreate):
         email=new_customer[4],
         phone=new_customer[5],
         license_number=new_customer[6],
-        date_of_birth=new_customer[7],
+        date_of_birth=new_customer[7].strftime('%Y-%m-%d') if new_customer[7] else None,
         country_of_residence=new_customer[8],
         is_loyalty_member=new_customer[9]
     )
