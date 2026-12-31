@@ -12,7 +12,7 @@ export const carName = (car) => `${car.brand} ${car.model}`
 
 /** One line that says where a car is today */
 export function statusLine(car) {
-  if (car.status === 'Maintenance') return 'In the workshop'
+  if (car.status === 'Maintenance') return car.workshop_until ? `In the workshop until ${shortDate(car.workshop_until)}` : 'In the workshop'
   if (car.status === 'Rented') {
     if (!car.due_back) return 'On the road'
     return isPast(car.due_back) ? `Overdue since ${shortDate(car.due_back)}` : `Back ${shortDate(car.due_back)}`

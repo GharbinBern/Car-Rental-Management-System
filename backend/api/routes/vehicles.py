@@ -48,6 +48,7 @@ class VehicleOut(VehicleBase):
     city: Optional[str] = None
     country: Optional[str] = None
     due_back: Optional[date] = None          # when a car on the road returns
+    workshop_until: Optional[date] = None    # the last day of today's workshop visit, if it is known
     next_booking: Optional[date] = None      # when a free car is next wanted
     last_service: Optional[date] = None
 
@@ -58,6 +59,9 @@ SELECT_VEHICLE = f"""
            b.city, b.country, {booking.STATUS_SQL} AS status,
            (SELECT DATE(MIN(r.return_datetime)) FROM Rental r WHERE r.vehicle_id = v.vehicle_id
               AND r.status = 'Active' AND r.actual_return_datetime IS NULL) AS due_back,
+           (SELECT MAX(m.finish_date) FROM VehicleMaintenance m WHERE m.vehicle_id = v.vehicle_id
+              AND v.status <> 'Maintenance'
+              AND CURRENT_DATE BETWEEN m.maintenance_date AND m.finish_date) AS workshop_until,
            (SELECT DATE(MIN(r.pickup_datetime)) FROM Rental r WHERE r.vehicle_id = v.vehicle_id
               AND r.status = 'Reserved') AS next_booking,
            (SELECT MAX(m.maintenance_date) FROM VehicleMaintenance m WHERE m.vehicle_id = v.vehicle_id

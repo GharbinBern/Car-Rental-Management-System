@@ -18,9 +18,10 @@ const SHAPES = {
     details: "M168 51C170 60 168 68 164 73M176 54h10",
   },
   suv: {
-    body: "M13 72C11 58 14 49 26 46C46 41 70 40 90 38C102 21 112 12 134 11H226C246 12 256 23 264 39C280 41 286 46 287 54L288 75L257 76A24 24 0 0 0 209 76L88 76A24 24 0 0 0 40 76L15 76Z",
-    windows: ["M102 38C110 25 118 17 134 17H158V38Z", "M165 17H204V38H165Z", "M211 17H226C240 18 246 27 251 38H211Z"],
-    details: "M161 44V72M208 44V56M170 47h10",
+    body: "M38 73C35 60 37 51 46 48C60 44 78 42 96 40C103 24 110 10 126 7C132 6 140 6 148 6H240C250 6 254 10 256 18L262 44C264 52 264 64 263 75L244 76A24 24 0 0 0 196 76L108 76A24 24 0 0 0 60 76L41 76Z",
+    windows: ["M107 40C113 27 119 13 131 12H153V40Z", "M160 12H201V40H160Z", "M208 12H238C244 12 247 14 248 19L253 40H208Z"],
+    details: "M156 46V72M205 46V58M165 49h10",
+    wheels: [84, 220],
   },
   super: {
     body: "M8 74C10 66 26 61 48 57C78 52 100 41 122 31C138 25 160 24 178 27C206 32 236 41 262 45C280 46 288 50 290 58C292 66 290 72 286 75L254 76A21 21 0 0 0 212 76L85 76A21 21 0 0 0 43 76L12 76Z",
@@ -37,17 +38,20 @@ const STRIPE = '#c6d0e0'
 
 /**
  * One car. status: Available = filled, Rented = outline, Maintenance = striped.
+ * status 'Taken' is a faded filled car, for a car that is not free on the chosen dates.
  * line: the colour of the outline, white on a navy band.
  * The drawing is decorative: always write the car's name and status next to it.
  */
 export default function CarDrawing({ style = 'saloon', status = 'Available', line = NAVY, width = '100%' }) {
   const id = useId().replace(/:/g, '')
-  const { body, windows, details } = SHAPES[style] || SHAPES.saloon
+  const { body, windows, details, wheels = [64, 233] } = SHAPES[style] || SHAPES.saloon
   const free = status === 'Available'
   const shop = status === 'Maintenance'
-  const stroke = shop ? GREY : line
-  const fill = free ? line : shop ? `url(#${id})` : 'none'
-  const glass = free ? PALE : shop ? '#fff' : 'none'
+  const taken = status === 'Taken'
+  const solid = free || taken
+  const stroke = shop ? GREY : taken ? STRIPE : line
+  const fill = solid ? stroke : shop ? `url(#${id})` : 'none'
+  const glass = free ? PALE : shop || taken ? '#fff' : 'none'
   const radius = style === 'suv' ? 18 : 16
   const open = style === 'convertible'
 
@@ -67,13 +71,13 @@ export default function CarDrawing({ style = 'saloon', status = 'Available', lin
       ))}
       <path d={body} fill={fill} stroke={stroke} strokeWidth="2.6" strokeLinejoin="round" />
       {windows.map(d => (
-        <path key={d} d={d} fill={glass} stroke={stroke} strokeWidth={free && !open ? 0 : 2.6} strokeLinejoin="round" />
+        <path key={d} d={d} fill={glass} stroke={stroke} strokeWidth={solid && !open ? 0 : 2.6} strokeLinejoin="round" />
       ))}
-      <path d={details} fill="none" stroke={free ? PALE : stroke} strokeWidth="1.8" strokeLinecap="round" />
-      {[64, 233].map(x => (
+      <path d={details} fill="none" stroke={free ? PALE : taken ? '#fff' : stroke} strokeWidth="1.8" strokeLinecap="round" />
+      {wheels.map(x => (
         <g key={x}>
-          <circle cx={x} cy="76" r={radius} fill={free ? INK : 'none'} stroke={free ? INK : stroke} strokeWidth="2.6" />
-          <circle cx={x} cy="76" r={radius - 6} fill={free ? PALE : 'none'} stroke={stroke} strokeWidth="1.6" />
+          <circle cx={x} cy="76" r={radius} fill={free ? INK : taken ? STRIPE : 'none'} stroke={free ? INK : taken ? '#fff' : stroke} strokeWidth="2.6" />
+          <circle cx={x} cy="76" r={radius - 6} fill={free ? PALE : taken ? '#fff' : 'none'} stroke={stroke} strokeWidth="1.6" />
           <path d={`M${x} ${83 - radius}V${69 + radius}M${x - radius + 7} 76H${x + radius - 7}`} stroke={stroke} strokeWidth="1.6" />
         </g>
       ))}

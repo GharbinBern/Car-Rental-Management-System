@@ -206,11 +206,10 @@ function whyNot(car, now) {
 
 function CarRow({ car, now, chosen, elsewhere, refused, onChoose }) {
   const outNow = car.free && now?.status === 'Rented' && now.due_back
-  // The drawing shows the car on the chosen dates: filled when it can be taken from the garage
-  const drawn = car.free ? 'Available' : car.reason === 'workshop' ? 'Maintenance' : 'Rented'
+  // On this page the drawing is about the chosen dates, so a car that is not free is filled but faded
   return (
     <li className={`flex flex-wrap items-center gap-x-5 gap-y-2 px-3.5 py-3 ${chosen ? 'bg-pale' : ''}`}>
-      <CarDrawing style={car.body_style} status={drawn} width="112px" />
+      <CarDrawing style={car.body_style} status={car.free ? 'Available' : 'Taken'} width="112px" />
       <span className="min-w-0 flex-[1_1_150px] leading-[1.3]">
         <strong className="block text-[19px]">{car.vehicle_info}</strong>
         <span className={car.free ? '' : 'text-navy'}>

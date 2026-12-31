@@ -64,7 +64,8 @@ export default function Garage() {
                     <span className="block w-full border-b-2 border-ink px-2 lg:px-6"><CarDrawing style={car.body_style} status={car.status} /></span>
                     <span className="block pl-2 pr-2 pt-3 lg:pl-6 lg:pr-3.5">
                       <strong className="block text-[19px] group-hover:text-navy group-hover:underline">{carName(car)}</strong>
-                      {car.city}{car.city && ', '}<Money amount={car.daily_rate} /> a day<br />
+                      {car.city && <span className="block lg:inline">{car.city}<span className="hidden lg:inline">, </span></span>}
+                      <span className="whitespace-nowrap"><Money amount={car.daily_rate} /> a day</span><br />
                       <span className={`text-navy ${car.status === 'Available' ? '' : 'font-semibold'}`}>{statusLine(car)}</span>
                     </span>
                   </button>

@@ -26,6 +26,7 @@ def test_every_sample_car_has_a_status_that_matches_its_rentals(demo):
     count = lambda status: sum(c["status"] == status for c in cars)
     assert (len(cars), count("Rented"), count("Maintenance"), count("Available")) == (52, 9, 1, 42)
     assert all((c["due_back"] is not None) == (c["status"] == "Rented") for c in cars)
+    assert all((c["workshop_until"] is not None) == (c["status"] == "Maintenance") for c in cars)
     assert any(c["last_service"] for c in cars)
 
 
