@@ -4,7 +4,6 @@ Command-line interface for the Car Rental Management System.
 
 from .services.vehicles import list_available_vehicles,list_all_vehicles
 from .services.customers import register_customer,list_customers
-from .services.rentals import rent_vehicle, return_vehicle
 from .services.analytics import view_branch_stats, view_customer_history
 
 def main():
@@ -22,8 +21,7 @@ def main():
             print("2. List All Vehicles")
             print("3. List All Customers")
             print("4. Register New Customer")
-            print("5. Rent a Vehicle")
-            print("6. Return a Vehicle")
+            print("5. Rent or Return a Vehicle")
             print("7. View Branch Stats")
             print("8. View Customer History")
             print("9. Exit")
@@ -42,10 +40,8 @@ def main():
                 list_customers()
             elif choice == "4":
                 register_customer()
-            elif choice == "5":
-                rent_vehicle()
-            elif choice == "6":
-                return_vehicle()
+            elif choice in ("5", "6"):
+                print("Bookings and returns are made on the website, which checks the dates.")
             elif choice == "7":
                 view_branch_stats()
             elif choice == "8":

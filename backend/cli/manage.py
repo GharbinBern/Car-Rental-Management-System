@@ -4,9 +4,9 @@
 Management CLI for operational tasks.
 
 Usage examples (from backend directory):
-    python -m cli.manage create-admin --username admin --password admin123 --email admin@example.com --full-name "System Admin"
+    python -m cli.manage create-admin --username admin --password '<password>' --email admin@example.com --full-name "System Admin"
     # Or env-driven (flags override env):
-    ADMIN_USERNAME=admin ADMIN_PASSWORD=admin123 python -m cli.manage create-admin
+    ADMIN_USERNAME=admin ADMIN_PASSWORD='<password>' python -m cli.manage create-admin
 """
 
 
@@ -31,7 +31,10 @@ def _hash(password: str) -> str:
 
 def cmd_create_admin(args: argparse.Namespace) -> int:
     username = args.username or os.getenv("ADMIN_USERNAME") or "admin"
-    password = args.password or os.getenv("ADMIN_PASSWORD") or "admin123"
+    password = args.password or os.getenv("ADMIN_PASSWORD")
+    if not password:
+        print("Give a password with --password or ADMIN_PASSWORD.")
+        return 1
     email = args.email or os.getenv("ADMIN_EMAIL") or "admin@example.com"
     full_name = args.full_name or os.getenv("ADMIN_FULL_NAME") or "System Administrator"
 

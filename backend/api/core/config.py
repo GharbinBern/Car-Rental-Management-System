@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
+    # The admin account is switched off when this is empty
+    ADMIN_PASSWORD: str = ""
+
     # CORS settings
     FRONTEND_URL: str = "http://localhost:3000"
 

@@ -5,10 +5,11 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from contextlib import asynccontextmanager
 from api.routes import auth, vehicles, customers, rentals, reviews, loyalty, maintenance, analytics
-from api.routes.auth import get_current_active_user
+from api.routes.auth import get_current_active_user, get_password_hash, verify_password
 from api.core.middleware import ErrorHandlingMiddleware
 from api.core.config import settings
 from database.connection import connect_db
+from database.migrations import migrate
 from database.setup import SETUP_SCRIPTS, read_sql_file, split_sql_statements
 from starlette.concurrency import run_in_threadpool
 from jose import jwt, JWTError
@@ -37,6 +38,9 @@ def _ensure_schema():
                 return  # Already has Prestige Drive fleet
 
         logger.info("Seeding database with Prestige Drive fleet")
+        # The migrations bring the sample data up to date, so they must run again
+        cursor.execute("DROP TABLE IF EXISTS schema_migrations")
+        cursor.execute("DROP TABLE IF EXISTS app_state")
         sql_dir = pathlib.Path(__file__).parent.parent / "sql"
         for name in SETUP_SCRIPTS:
             for stmt in split_sql_statements(read_sql_file(sql_dir / name)):
@@ -73,15 +77,22 @@ def _ensure_users():
                 last_login TIMESTAMP NULL
             )
         """)
-        # admin — sha256('admin123'), auto-upgraded to bcrypt on first login
-        cursor.execute("""
-            INSERT INTO users (username, password, email, full_name, disabled)
-            VALUES ('admin', '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9',
-                    'admin@prestigedrive.com', 'Administrator', FALSE)
-            ON DUPLICATE KEY UPDATE
-                password = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9',
-                disabled = FALSE
-        """)
+        # admin: the password comes from the environment. Without one the account is switched off.
+        cursor.execute("SELECT password FROM users WHERE username = 'admin'")
+        row = cursor.fetchone()
+        if not settings.ADMIN_PASSWORD:
+            cursor.execute("UPDATE users SET disabled = TRUE WHERE username = 'admin'")
+        elif not row:
+            cursor.execute(
+                "INSERT INTO users (username, password, email, full_name) VALUES ('admin', %s, %s, 'Administrator')",
+                (get_password_hash(settings.ADMIN_PASSWORD), "admin@prestigedrive.com"),
+            )
+        else:
+            same = verify_password(settings.ADMIN_PASSWORD, row[0])
+            cursor.execute(
+                "UPDATE users SET password = %s, disabled = FALSE WHERE username = 'admin'",
+                (row[0] if same else get_password_hash(settings.ADMIN_PASSWORD),),
+            )
         # demo — sha256('demo123'), read-only account
         cursor.execute("""
             INSERT INTO users (username, password, email, full_name, disabled)
@@ -98,32 +109,57 @@ def _ensure_users():
 
 def _refresh_demo_dates():
     """
-    Keep demo data perpetually valid.
-    - Active rentals expiring within 3 days → extend return date 14 days from now.
-    - Reserved rentals starting in the past → push start date 7 days from now.
-    Runs on startup and every 24 h so the demo looks realistic for any visitor.
+    Move the sample history, rentals and bookings forward by the days that have
+    passed, all by the same amount, so the demo looks current and samples never clash.
+    A car with a real open booking is left alone. Runs at startup and every 24 hours.
     """
     db = connect_db()
     try:
+        db.start_transaction(isolation_level="READ COMMITTED")
         cursor = db.cursor()
-        # Extend active rentals that are overdue or nearly due
+        # The lock stops two servers from moving the dates twice
+        cursor.execute(
+            "SELECT DATEDIFF(CURRENT_DATE, value) FROM app_state WHERE name = 'sample_data_date' FOR UPDATE"
+        )
+        row = cursor.fetchone()
+        if not row or row[0] <= 0:
+            db.rollback()
+            return
+        days = int(row[0])
         cursor.execute("""
-            UPDATE Rental
-            SET return_datetime = DATE_ADD(NOW(), INTERVAL 14 DAY)
-            WHERE status = 'Active'
-              AND actual_return_datetime IS NULL
-              AND return_datetime < DATE_ADD(NOW(), INTERVAL 3 DAY)
+            SELECT DISTINCT vehicle_id FROM Rental
+            WHERE NOT is_sample AND status IN ('Active', 'Reserved') AND actual_return_datetime IS NULL
         """)
-        # Push reserved rentals whose pickup has already passed
-        cursor.execute("""
+        busy = [r[0] for r in cursor.fetchall()] or [0]
+        skip = ", ".join(["%s"] * len(busy))
+        cursor.execute(f"""
+            UPDATE Payment p JOIN Rental r ON r.rental_id = p.rental_id
+            SET p.payment_date = p.payment_date + INTERVAL %s DAY
+            WHERE r.is_sample AND r.vehicle_id NOT IN ({skip})
+        """, [days, *busy])
+        cursor.execute(f"""
+            UPDATE ReviewRatings w JOIN Rental r ON r.rental_id = w.rental_id
+            SET w.review_date = w.review_date + INTERVAL %s DAY
+            WHERE r.is_sample AND r.vehicle_id NOT IN ({skip})
+        """, [days, *busy])
+        cursor.execute(f"""
             UPDATE Rental
-            SET pickup_datetime  = DATE_ADD(NOW(), INTERVAL 7  DAY),
-                return_datetime  = DATE_ADD(NOW(), INTERVAL 14 DAY)
-            WHERE status = 'Reserved'
-              AND actual_return_datetime IS NULL
-              AND pickup_datetime < NOW()
-        """)
+            SET pickup_datetime = pickup_datetime + INTERVAL %s DAY,
+                return_datetime = return_datetime + INTERVAL %s DAY,
+                actual_return_datetime = actual_return_datetime + INTERVAL %s DAY
+            WHERE is_sample AND vehicle_id NOT IN ({skip})
+        """, [days, days, days, *busy])
+        cursor.execute(f"""
+            UPDATE VehicleMaintenance
+            SET maintenance_date = maintenance_date + INTERVAL %s DAY,
+                finish_date = finish_date + INTERVAL %s DAY
+            WHERE is_sample AND vehicle_id NOT IN ({skip})
+        """, [days, days, *busy])
+        cursor.execute("UPDATE app_state SET value = CURRENT_DATE WHERE name = 'sample_data_date'")
         db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -143,6 +179,7 @@ def _prepare_database() -> bool:
             return True
         try:
             _ensure_schema()
+            migrate()
             _ensure_users()
             _refresh_demo_dates()
             _db_ready = True

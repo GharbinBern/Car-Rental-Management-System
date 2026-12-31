@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
 from typing import List, Optional
 from pydantic import BaseModel, Field, validator
-from datetime import date, datetime
+from datetime import timedelta
 from decimal import Decimal
 
+from api import booking
 from database.connection import connect_db
 from api.routes.auth import get_current_active_user
 
@@ -13,6 +14,7 @@ class MaintenanceBase(BaseModel):
     vehicle_id: int
     description: str = Field(..., min_length=5)
     maintenance_date: str  # Format: YYYY-MM-DD
+    finish_date: Optional[str] = None  # last day in the workshop; blocks bookings until then
     cost: Optional[Decimal] = Field(None, ge=0)
     performed_by: Optional[str] = Field(None, max_length=100)
 
@@ -24,6 +26,7 @@ class MaintenanceCreate(MaintenanceBase):
 class MaintenanceUpdate(BaseModel):
     description: Optional[str] = Field(None, min_length=5)
     maintenance_date: Optional[str] = None  # Format: YYYY-MM-DD
+    finish_date: Optional[str] = None  # last day in the workshop; blocks bookings until then
     cost: Optional[Decimal] = Field(None, ge=0)
     performed_by: Optional[str] = Field(None, max_length=100)
 
@@ -33,16 +36,31 @@ class MaintenanceOut(MaintenanceBase):
     vehicle_info: str  # e.g., "Toyota Camry (ABC-123)"
 
 
+def _check_workshop_dates(cursor, vehicle_id, start, finish, maintenance_id=None):
+    """Refuse a workshop visit that runs into a rental."""
+    if not finish:
+        return
+    first = booking.parse_datetime(start)
+    last = booking.parse_datetime(finish)
+    if last < first:
+        raise HTTPException(status_code=422, detail="The finish date must not be before the start date")
+    clash = booking.find_clash(cursor, vehicle_id, first, last + timedelta(days=1), maintenance_id)
+    if clash:
+        raise HTTPException(status_code=409, detail=clash)
+
+
 @router.post("/", response_model=MaintenanceOut)
 async def create_maintenance(maintenance: MaintenanceCreate):
     db = connect_db()
     cursor = db.cursor()
     
     try:
-        # Verify vehicle exists
+        booking.begin(db)
+        booking.lock_vehicle(cursor, maintenance.vehicle_id)
+        _check_workshop_dates(cursor, maintenance.vehicle_id, maintenance.maintenance_date, maintenance.finish_date)
         cursor.execute(
             """
-            SELECT CONCAT(brand, ' ', model, ' (', plate_number, ')')
+            SELECT CONCAT(brand, ' ', model, ' (', COALESCE(plate_number, vehicle_code), ')')
             FROM Vehicle
             WHERE vehicle_id = %s
             """,
@@ -56,15 +74,16 @@ async def create_maintenance(maintenance: MaintenanceCreate):
         cursor.execute(
             """
             INSERT INTO VehicleMaintenance (
-                vehicle_id, description, maintenance_date, cost, performed_by
-            ) VALUES (%s, %s, %s, %s, %s)
+                vehicle_id, description, maintenance_date, cost, performed_by, finish_date
+            ) VALUES (%s, %s, %s, %s, %s, %s)
             """,
             (
                 maintenance.vehicle_id,
                 maintenance.description,
                 maintenance.maintenance_date,
                 float(maintenance.cost) if maintenance.cost else None,
-                maintenance.performed_by
+                maintenance.performed_by,
+                maintenance.finish_date
             )
         )
         maintenance_id = cursor.lastrowid
@@ -77,6 +96,9 @@ async def create_maintenance(maintenance: MaintenanceCreate):
             **maintenance.dict()
         )
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -101,8 +123,8 @@ async def list_maintenance(
     try:
         query = """
             SELECT 
-                m.*,
-                CONCAT(v.brand, ' ', v.model, ' (', v.plate_number, ')') as vehicle_info
+                m.maintenance_id, m.vehicle_id, m.description, m.maintenance_date, m.cost, m.performed_by, m.finish_date,
+                CONCAT(v.brand, ' ', v.model, ' (', COALESCE(v.plate_number, v.vehicle_code), ')') as vehicle_info
             FROM VehicleMaintenance m
             JOIN Vehicle v ON m.vehicle_id = v.vehicle_id
             WHERE 1=1
@@ -146,7 +168,8 @@ async def list_maintenance(
                 maintenance_date=r[3].strftime('%Y-%m-%d'),
                 cost=r[4],
                 performed_by=r[5],
-                vehicle_info=r[6]
+                finish_date=r[6].isoformat() if r[6] else None,
+                vehicle_info=r[7]
             )
             for r in records
         ]
@@ -168,7 +191,7 @@ async def get_maintenance_stats(
         query = """
             SELECT 
                 v.vehicle_id,
-                CONCAT(v.brand, ' ', v.model, ' (', v.plate_number, ')') as vehicle_info,
+                CONCAT(v.brand, ' ', v.model, ' (', COALESCE(v.plate_number, v.vehicle_code), ')') as vehicle_info,
                 COUNT(m.maintenance_id) as maintenance_count,
                 COALESCE(SUM(m.cost), 0) as total_cost,
                 MIN(m.maintenance_date) as first_maintenance,
@@ -222,8 +245,8 @@ async def get_maintenance(maintenance_id: int):
         cursor.execute(
             """
             SELECT 
-                m.*,
-                CONCAT(v.brand, ' ', v.model, ' (', v.plate_number, ')') as vehicle_info
+                m.maintenance_id, m.vehicle_id, m.description, m.maintenance_date, m.cost, m.performed_by, m.finish_date,
+                CONCAT(v.brand, ' ', v.model, ' (', COALESCE(v.plate_number, v.vehicle_code), ')') as vehicle_info
             FROM VehicleMaintenance m
             JOIN Vehicle v ON m.vehicle_id = v.vehicle_id
             WHERE m.maintenance_id = %s
@@ -242,7 +265,8 @@ async def get_maintenance(maintenance_id: int):
             maintenance_date=record[3].strftime('%Y-%m-%d'),
             cost=record[4],
             performed_by=record[5],
-            vehicle_info=record[6]
+            finish_date=record[6].isoformat() if record[6] else None,
+                vehicle_info=record[7]
         )
 
     finally:
@@ -262,7 +286,7 @@ async def get_vehicle_maintenance_history(
     try:
         # First verify vehicle exists
         cursor.execute(
-            "SELECT CONCAT(brand, ' ', model, ' (', plate_number, ')') FROM Vehicle WHERE vehicle_id = %s",
+            "SELECT CONCAT(brand, ' ', model, ' (', COALESCE(plate_number, vehicle_code), ')') FROM Vehicle WHERE vehicle_id = %s",
             (vehicle_id,)
         )
         vehicle = cursor.fetchone()
@@ -273,7 +297,7 @@ async def get_vehicle_maintenance_history(
         cursor.execute(
             """
             SELECT 
-                m.*
+                m.maintenance_id, m.vehicle_id, m.description, m.maintenance_date, m.cost, m.performed_by, m.finish_date
             FROM VehicleMaintenance m
             WHERE m.vehicle_id = %s
             ORDER BY m.maintenance_date DESC, m.maintenance_id DESC
@@ -291,6 +315,7 @@ async def get_vehicle_maintenance_history(
                 maintenance_date=r[3].strftime('%Y-%m-%d'),
                 cost=r[4],
                 performed_by=r[5],
+                finish_date=r[6].isoformat() if r[6] else None,
                 vehicle_info=vehicle[0]
             )
             for r in records
@@ -310,6 +335,20 @@ async def update_maintenance(
     cursor = db.cursor()
     
     try:
+        booking.begin(db)
+        if maintenance.maintenance_date or maintenance.finish_date:
+            cursor.execute(
+                "SELECT vehicle_id, maintenance_date, finish_date FROM VehicleMaintenance WHERE maintenance_id = %s",
+                (maintenance_id,)
+            )
+            old = cursor.fetchone()
+            if not old:
+                raise HTTPException(status_code=404, detail="Maintenance record not found")
+            booking.lock_vehicle(cursor, old[0])
+            _check_workshop_dates(
+                cursor, old[0], maintenance.maintenance_date or str(old[1]),
+                maintenance.finish_date or (str(old[2]) if old[2] else None), maintenance_id
+            )
         # Build update query based on provided fields
         update_parts = []
         params = []
@@ -341,8 +380,8 @@ async def update_maintenance(
         cursor.execute(
             """
             SELECT 
-                m.*,
-                CONCAT(v.brand, ' ', v.model, ' (', v.plate_number, ')') as vehicle_info
+                m.maintenance_id, m.vehicle_id, m.description, m.maintenance_date, m.cost, m.performed_by, m.finish_date,
+                CONCAT(v.brand, ' ', v.model, ' (', COALESCE(v.plate_number, v.vehicle_code), ')') as vehicle_info
             FROM VehicleMaintenance m
             JOIN Vehicle v ON m.vehicle_id = v.vehicle_id
             WHERE m.maintenance_id = %s
@@ -360,9 +399,13 @@ async def update_maintenance(
             maintenance_date=record[3].strftime('%Y-%m-%d'),
             cost=record[4],
             performed_by=record[5],
-            vehicle_info=record[6]
+            finish_date=record[6].isoformat() if record[6] else None,
+                vehicle_info=record[7]
         )
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -388,6 +431,9 @@ async def delete_maintenance(maintenance_id: int):
         db.commit()
         return {"message": "Maintenance record deleted successfully"}
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
