@@ -208,7 +208,7 @@ async def lifespan(app: FastAPI):
 class DemoReadOnlyMiddleware(BaseHTTPMiddleware):
     """Block all write operations for the demo account."""
     WRITE_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
-    # Allow login/register regardless
+    # Allow login regardless
     EXEMPT_PATHS = {"/api/auth/login", "/api/auth/health", "/"}
 
     async def dispatch(self, request, call_next):

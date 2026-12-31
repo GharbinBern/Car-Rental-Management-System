@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import mysql.connector
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -106,7 +106,7 @@ def get_user(username: str) -> Optional[UserInDB]:
 
 def authenticate_user(username: str, password: str) -> Optional[UserInDB]:
     user = get_user(username)
-    if not user:
+    if not user or user.disabled:
         return None
     # bcrypt max is 72 bytes
     if len(password.encode('utf-8')) > 72:
@@ -148,9 +148,12 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> UserInDB:
     return user
 
 
-async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+async def get_current_active_user(request: Request, current_user: User = Depends(get_current_user)) -> User:
     if current_user.disabled:
         raise HTTPException(status_code=400, detail="Inactive user")
+    # Checked here as well as in the middleware, on the account that was actually signed in
+    if current_user.username == "demo" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        raise HTTPException(status_code=403, detail="Demo account is read-only. Contact us for full access.")
     return current_user
 
 
@@ -172,35 +175,6 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     return {"access_token": token, "token_type": "bearer"}
-
-
-@router.post("/register", response_model=User)
-async def register_user(
-    username: str, password: str, email: str, full_name: str,
-    _: User = Depends(get_current_active_user)   # admin must be logged in
-):
-    """Create a new user account. Requires an existing authenticated session."""
-    db = connect_db()
-    cursor = db.cursor()
-    cursor.execute("SELECT 1 FROM users WHERE username = %s", (username,))
-    if cursor.fetchone():
-        cursor.close()
-        db.close()
-        raise HTTPException(status_code=400, detail="Username already registered")
-    try:
-        cursor.execute(
-            "INSERT INTO users (username, password, email, full_name, disabled) VALUES (%s, %s, %s, %s, false)",
-            (username, get_password_hash(password), email, full_name)
-        )
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error("register_user error: %s", e)
-        raise HTTPException(status_code=500, detail="Could not create user")
-    finally:
-        cursor.close()
-        db.close()
-    return User(username=username, email=email, full_name=full_name, disabled=False)
 
 
 @router.get("/health", include_in_schema=False)

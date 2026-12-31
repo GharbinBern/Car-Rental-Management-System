@@ -73,6 +73,22 @@ def test_demo_account_cannot_change_anything(demo):
         assert demo.post(path, {}).status_code == 403, path
 
 
+def test_demo_account_cannot_write_with_a_lower_case_header(app, demo, sql):
+    token = demo.headers["Authorization"].split()[1]
+    before = sql("SELECT COUNT(*) AS n FROM Customer")
+    reply = app.post("/api/customers/", json={"first_name": "Not", "last_name": "Allowed"},
+                     headers={"Authorization": f"bearer {token}"})
+    assert reply.status_code == 403
+    assert sql("SELECT COUNT(*) AS n FROM Customer") == before
+
+
+def test_disabled_account_cannot_sign_in(app, sql):
+    sql("INSERT INTO users (username, password, email, full_name, disabled) "
+        "SELECT 'gone', password, 'gone@example.com', 'Gone', TRUE FROM users WHERE username = 'demo'")
+    reply = app.post("/api/auth/login", data={"username": "gone", "password": "demo123"})
+    assert reply.status_code == 401
+
+
 def test_data_needs_a_login(app):
     for path in ("/api/rentals/", "/api/vehicles/availability", "/api/analytics/summary", "/api/customers/"):
         assert app.get(path).status_code == 401, path
