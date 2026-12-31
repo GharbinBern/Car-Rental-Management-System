@@ -3,48 +3,76 @@
 @tailwind utilities;
 
 :root {
-  --bg:        #f2f2f2;
-  --surface:   #ffffff;
-  --surface-2: #f7f7f7;
-  --border:    #e5e5e5;
-  --border-s:  #ebebeb;
-  --text-1:    #1a1a1a;
-  --text-2:    #5c5c5c;
-  --text-3:    #a0a0a0;
-  --accent:    #1c69d4;
+  --navy: #122c5e;
+  --pale: #e6ecf6;
+  --rule: #c6d0e0;
+  --ink: #101a2d;
+  --grey: #535f78;
 }
-
-* { box-sizing: border-box; }
 
 body {
-  background: var(--bg);
-  color: var(--text-1);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.35;
 }
 
-::-webkit-scrollbar { width: 4px; height: 4px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #d4d4d4; border-radius: 2px; }
-::-webkit-scrollbar-thumb:hover { background: #bbb; }
+h1, h2, h3 { font-weight: 500; line-height: 1.1; }
+h1 { font-size: clamp(34px, 3.6vw, 46px); }
+h2 { font-size: clamp(28px, 2.5vw, 32px); }
+h3 { font-size: 24px; }
+strong { font-weight: 600; }
 
+:focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
+.on-navy :focus-visible { outline-color: #fff; }
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-[1440px] px-5 lg:px-12; }
+
+  .btn {
+    @apply inline-flex items-center justify-center rounded-full border-navy bg-white px-5 text-center text-navy no-underline;
+    min-height: 46px;
+    border-width: 1.5px;
+    font-size: 17px;
+  }
+  .btn:hover { @apply bg-pale; }
+  .btn-main { @apply bg-navy font-medium text-white; }
+  .btn-main:hover { @apply border-ink bg-ink; }
+  .btn:disabled { @apply cursor-default border-grey bg-white text-grey; }
+  .on-navy .btn { @apply border-white font-semibold; }
+
+  .link { @apply text-navy underline; }
+  .link:hover { @apply text-ink; }
+
+  .field { @apply block; }
+  .field > span { @apply mb-1 block font-medium; font-size: 16px; }
+  .field > :is(input, select, textarea) {
+    @apply block w-full rounded-md border-ink bg-white px-3.5 text-ink;
+    min-width: 0;
+    height: 50px;
+    border-width: 1.5px;
+    font-size: 18px;
+  }
+
+  /* Lists are rows separated by lines */
+  .rows { @apply border-t-2 border-navy; }
+  .rows > li { @apply border-b border-rule; }
+
+  .block-shape { @apply rounded-md bg-pale; animation: quiet 1.6s ease-in-out infinite alternate; }
+}
+
+/* The arrow of a select, drawn in the same line as the rest of the page */
 select {
   appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 36px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%23122c5e' stroke-width='2'%3E%3Cpath d='M2 5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center !important;
+  padding-right: 40px !important;
 }
 
-input[type="date"]::-webkit-calendar-picker-indicator,
-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-  opacity: 0.35;
-  cursor: pointer;
-}
+dialog::backdrop { background: rgb(16 26 45 / 0.6); }
 
-@keyframes fade-in {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+@keyframes quiet { to { opacity: 0.55; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
-.animate-fade-in { animation: fade-in 0.2s ease-out; }
