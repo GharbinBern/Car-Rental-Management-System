@@ -44,6 +44,10 @@ export const login = async (username, password) => {
       throw 'Invalid username or password'
     }
     
+    if (error.response?.status === 503) {
+      throw 'The database is unavailable right now. Please try again in a minute.'
+    }
+
     if (error.response?.status >= 500) {
       throw 'Server error. Please try again later.'
     }

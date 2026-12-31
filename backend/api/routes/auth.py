@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
+import mysql.connector
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
@@ -91,9 +92,13 @@ def get_user(username: str) -> Optional[UserInDB]:
             return UserInDB(username=row[0], email=row[1], full_name=row[2],
                             disabled=row[3], hashed_password=row[4])
         return None
-    except Exception as e:
+    except mysql.connector.Error as e:
+        # A database outage must not look like a wrong password
         logger.error("get_user error: %s", e)
-        return None
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The database is unavailable. Please try again shortly.",
+        )
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'db' in locals(): db.close()

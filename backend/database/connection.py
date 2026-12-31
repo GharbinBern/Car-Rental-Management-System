@@ -19,15 +19,21 @@ DB_CONFIG = {
     "port": int(os.getenv("DB_PORT", "3306")),
     "allow_local_infile": True,
     "autocommit": True,
-    "connect_timeout": 5,
-    "connection_timeout": 5,
+    "connection_timeout": 10,
 }
+
+# Hosted databases such as TiDB Cloud need an encrypted connection.
+# Set DB_SSL_CA to the server's CA file to encrypt and verify it.
+if os.getenv("DB_SSL_CA"):
+    DB_CONFIG["ssl_ca"] = os.environ["DB_SSL_CA"]
+    DB_CONFIG["ssl_verify_cert"] = True
+    DB_CONFIG["ssl_verify_identity"] = True
 
 # Create connection pool for better performance
 try:
     connection_pool = pooling.MySQLConnectionPool(
         pool_name="car_rental_pool",
-        pool_size=10,
+        pool_size=5,
         pool_reset_session=True,
         **DB_CONFIG
     )

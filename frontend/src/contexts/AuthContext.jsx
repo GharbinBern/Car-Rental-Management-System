@@ -12,8 +12,8 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     // Pre-warm the backend the instant the app opens — this wakes Render
-    // from sleep before the user even sees the login form
-    fetch(`${API_URL}/auth/health`, { method: 'GET' }).catch(() => {})
+    // and its database before the user even sees the login form
+    fetch(`${API_URL}/health/db`).catch(() => {})
 
     try {
       const currentUser = getCurrentUser()

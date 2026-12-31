@@ -9,19 +9,23 @@ from api.routes.auth import get_current_active_user
 from api.core.middleware import ErrorHandlingMiddleware
 from api.core.config import settings
 from database.connection import connect_db
+from database.setup import SETUP_SCRIPTS, read_sql_file, split_sql_statements
+from starlette.concurrency import run_in_threadpool
 from jose import jwt, JWTError
 import re
 import asyncio
 import logging
+import pathlib
+import threading
+import mysql.connector
 
 logger = logging.getLogger(__name__)
 
 
 def _ensure_schema():
     """Seed the database with Prestige Drive data if it still has old/empty data."""
-    import pathlib
+    db = connect_db()
     try:
-        db = connect_db()
         cursor = db.cursor()
         cursor.execute("SHOW TABLES LIKE 'Vehicle'")
         if cursor.fetchone():
@@ -29,40 +33,24 @@ def _ensure_schema():
                 "SELECT COUNT(*) FROM Vehicle WHERE brand IN "
                 "('Ferrari','Rolls-Royce','Lamborghini','Bentley','Porsche','McLaren','Maserati','Aston Martin')"
             )
-            luxury_count = cursor.fetchone()[0]
-        else:
-            luxury_count = 0
-        cursor.close()
-        db.close()
+            if cursor.fetchone()[0] >= 10:
+                return  # Already has Prestige Drive fleet
 
-        if luxury_count >= 10:
-            return  # Already has Prestige Drive fleet
-
-        logger.info("Seeding database with Prestige Drive fleet…")
-        base = pathlib.Path(__file__).parent.parent / "sql"
-        conn = connect_db()
-        for sql_file in ["schema.sql", "auth.sql", "views.sql", "insert_data.sql"]:
-            path = base / sql_file
-            if not path.exists():
-                continue
-            sql = path.read_text()
-            cur = conn.cursor()
-            for raw in sql.split(";"):
-                # Strip leading comment lines — CREATE TABLE blocks start with -- comments
-                lines = [l for l in raw.split("\n") if not l.strip().startswith("--")]
-                stmt = "\n".join(lines).strip()
-                if not stmt:
-                    continue
+        logger.info("Seeding database with Prestige Drive fleet")
+        sql_dir = pathlib.Path(__file__).parent.parent / "sql"
+        for name in SETUP_SCRIPTS:
+            for stmt in split_sql_statements(read_sql_file(sql_dir / name)):
                 try:
-                    cur.execute(stmt)
-                except Exception:
-                    pass
-            conn.commit()
-            cur.close()
-        conn.close()
+                    cursor.execute(stmt)
+                except mysql.connector.Error as e:
+                    # TiDB has no triggers. The web app does not depend on them.
+                    if "TRIGGER" not in stmt.upper():
+                        raise
+                    logger.warning("Trigger skipped: %s", e)
+        db.commit()
         logger.info("Database seeded successfully")
-    except Exception as e:
-        logger.warning(f"Schema seed skipped: {e}")
+    finally:
+        db.close()
 
 
 def _ensure_users():
@@ -70,8 +58,8 @@ def _ensure_users():
     Create the users table and default accounts if they don't exist.
     Safe to run on every startup — uses INSERT IGNORE / IF NOT EXISTS.
     """
+    db = connect_db()
     try:
-        db = connect_db()
         cursor = db.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
@@ -104,10 +92,8 @@ def _ensure_users():
                 disabled = FALSE
         """)
         db.commit()
-        cursor.close()
+    finally:
         db.close()
-    except Exception as e:
-        logger.warning(f"User seed skipped: {e}")
 
 
 def _refresh_demo_dates():
@@ -117,8 +103,8 @@ def _refresh_demo_dates():
     - Reserved rentals starting in the past → push start date 7 days from now.
     Runs on startup and every 24 h so the demo looks realistic for any visitor.
     """
+    db = connect_db()
     try:
-        db = connect_db()
         cursor = db.cursor()
         # Extend active rentals that are overdue or nearly due
         cursor.execute("""
@@ -138,23 +124,45 @@ def _refresh_demo_dates():
               AND pickup_datetime < NOW()
         """)
         db.commit()
-        cursor.close()
+    finally:
         db.close()
-    except Exception as e:
-        logger.warning(f"Demo refresh skipped: {e}")
+
+
+_db_ready = False
+_db_lock = threading.Lock()
+
+
+def _prepare_database() -> bool:
+    """
+    Seed the data, accounts and demo dates once per process.
+    If the database is down at startup, the next health check tries again (the site calls it on load).
+    """
+    global _db_ready
+    with _db_lock:
+        if _db_ready:
+            return True
+        try:
+            _ensure_schema()
+            _ensure_users()
+            _refresh_demo_dates()
+            _db_ready = True
+        except Exception as e:
+            logger.error("Database not ready: %s", e)
+        return _db_ready
 
 
 async def _demo_refresh_loop():
     while True:
         await asyncio.sleep(24 * 3600)   # every 24 hours
-        _refresh_demo_dates()
+        try:
+            await run_in_threadpool(_refresh_demo_dates)
+        except Exception as e:
+            logger.warning("Demo refresh skipped: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _ensure_schema()                                  # seed DB if old/empty data
-    _ensure_users()                                   # create admin + demo if missing
-    _refresh_demo_dates()                             # keep demo dates current
+    await run_in_threadpool(_prepare_database)        # seed data, accounts and dates
     task = asyncio.create_task(_demo_refresh_loop())  # then every 24 h
     yield
     task.cancel()
@@ -188,6 +196,26 @@ app = FastAPI(title="Car Rental API", lifespan=lifespan)
 @app.get("/")
 def root():
     return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def database_health():
+    """Report whether the database answers. The daily keep-alive job calls this."""
+    try:
+        if not _prepare_database():
+            raise RuntimeError("database not prepared")
+        db = connect_db()
+        try:
+            cursor = db.cursor()
+            cursor.execute("SELECT COUNT(*) FROM users")
+            cursor.fetchone()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error("Database health check failed: %s", e)
+        return JSONResponse(status_code=503, content={"status": "error", "database": "unavailable"})
+    return {"status": "ok", "database": "ok"}
+
 
 # Add custom middleware (order matters — outermost runs first)
 app.add_middleware(DemoReadOnlyMiddleware)
@@ -263,4 +291,4 @@ app.include_router(
     tags=["maintenance"],
     dependencies=[Depends(get_current_active_user)]
 )
-app.include_router(analytics.router)
+app.include_router(analytics.router, dependencies=[Depends(get_current_active_user)])
