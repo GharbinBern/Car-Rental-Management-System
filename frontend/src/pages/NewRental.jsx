@@ -15,7 +15,8 @@ export default function NewRental() {
   if (error && !data) return <LoadError error={error} retry={reload} />
   if (!data) return <PageShape />
   const [customers, branches, vehicles] = data
-  return <Booking customers={customers} branches={branches.filter((b) => b.cars > 0)} vehicles={vehicles} />
+  const cities = branches.filter((b) => b.cars > 0).sort((a, b) => a.city.localeCompare(b.city))
+  return <Booking customers={customers} branches={cities} vehicles={vehicles} />
 }
 
 const at = (day, hour) => isoMinute(new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour))
